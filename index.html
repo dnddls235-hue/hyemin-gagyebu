@@ -237,6 +237,7 @@ code{background:var(--soft);padding:1px 5px;border-radius:5px;overflow-wrap:anyw
 <section id="v-add" hidden>
   <div class="ah wrap"><strong id="addT">기록하기</strong><button id="addClose">닫기</button></div>
   <div class="wrap">
+  <div class="card" style="padding-bottom:12px"><label class="pri" id="ocrBtn" style="display:grid;place-items:center;cursor:pointer;width:100%">캡처 사진으로 입력<input type="file" id="ocrFile" accept="image/*" multiple hidden></label><p class="mu" id="ocrMsg" style="margin:8px 0 0">결제 알림이나 문자를 캡처한 사진을 고르면 글자를 읽어서 채워줘요.</p></div>
   <div class="card" id="inbox" hidden><h2 id="inboxT">알림에서 읽었어요</h2><p class="mu" style="margin:0">맞으면 저장, 다르면 수정을 누르세요.</p><div id="cands"></div>
     <div class="btns" style="margin-top:10px"><button type="button" class="sec" id="saveAll" style="flex:1">모두 저장</button><button type="button" class="sec" id="dropAll">모두 버리기</button></div></div>
   <form class="card" id="form" autocomplete="off">
@@ -413,6 +414,27 @@ function ingest(text){
   if(!rs.length){toast('금액을 찾지 못했어요. 직접 입력해 주세요');$('#amt').focus();return}
   C_=[...rs.map(makeItem),...C_];renderInbox();$('#v-add').scrollTo(0,0);
 }
+/* ---------- 캡처 사진 글자 읽기 (Tesseract.js) ---------- */
+let ocrW=null,ocrBusy=false;
+function loadScript(src){return new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=no;document.head.appendChild(s)})}
+async function ocrWorker(msg){
+  if(ocrW)return ocrW;
+  if(!window.Tesseract)await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
+  ocrW=await Tesseract.createWorker('kor+eng',1,{logger:m=>{if(m.status&&m.progress!=null)msg((/recogniz/.test(m.status)?'글자 읽는 중':'읽기 준비 중 (처음 한 번만 오래 걸려요)')+' '+Math.round(m.progress*100)+'%')}});
+  return ocrW;
+}
+function prep(file){return new Promise((ok,no)=>{const img=new Image();img.onload=()=>{const k=Math.min(2,Math.max(1,1600/img.width)),c=document.createElement('canvas');c.width=img.width*k;c.height=img.height*k;const x=c.getContext('2d');x.filter='grayscale(1) contrast(1.4)';x.drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(img.src);ok(c)};img.onerror=no;img.src=URL.createObjectURL(file)})}
+const fixOcr=t=>t.split('\n').map(l=>l.replace(/(?<=[가-힣])\s(?=[가-힣](?:\s|$))/g,'').replace(/(\d)\s*[,.]\s*(\d{3})/g,'$1,$2').replace(/(\d)\s+원/g,'$1원').replace(/[|]/g,'').trim()).filter(Boolean).join('\n');
+$('#ocrFile').addEventListener('change',async e=>{
+  const files=[...e.target.files];e.target.value='';if(!files.length||ocrBusy)return;
+  const msg=t=>$('#ocrMsg').textContent=t;ocrBusy=true;$('#ocrBtn').style.opacity=.6;
+  try{const w=await ocrWorker(msg);let txt='';
+    for(const[n,f]of files.entries()){msg(`글자 읽는 중 (${n+1}/${files.length})…`);const c=await prep(f);const r=await w.recognize(c);txt+=fixOcr(r.data.text)+'\n'}
+    const before=C_.length;ingest(txt);const got=C_.length-before;
+    msg(got?`${got}건을 읽었어요. 숫자가 맞는지 꼭 확인하고 저장하세요.`:'금액을 찾지 못했어요. 알림 부분만 크게 잘라서 다시 해보세요.');
+  }catch(err){msg('글자를 읽지 못했어요. 인터넷 연결을 확인하고 다시 해보세요.')}
+  ocrBusy=false;$('#ocrBtn').style.opacity='';
+});
 $('#paste').addEventListener('input',()=>setTimeout(()=>{const v=$('#paste').value;if(v.trim().length>3){$('#paste').value='';ingest(v)}},0));
 
 /* ---------- 입력 폼 ---------- */
