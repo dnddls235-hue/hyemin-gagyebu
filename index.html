@@ -351,16 +351,19 @@ function parseOne(lines){
     if(t){r.d=ymd(t);r.tm=hm(t)}}
   if(/자동이체|정기결제|자동납부/.test(flat))r.memo='자동이체';
   const junk=/Web발신|발신번호|카드|승인|취소|님$|님\s|\d\s*원|\d{1,2}[\/.]\d{1,2}|\d{1,2}:\d{2}|누적|잔액|일시불|개월|고객명|시각|한 ?달 ?동안|얼마나|결제 ?완료|분 전|시간 전|^지금|^\[|^[\d,\s*]+$|[가-힣]\*[가-힣]|은행|뱅크|뱅킹|체크|출금|입금|이체|페이$|페이\s|SOL|쏠|토스|알림|^(NH|KB|IBK)?\s*(농협|국민|신한|우리|하나|기업|우체국|새마을)/;
-  let cand=lines.length>2?lines.filter(l=>!junk.test(l)&&/[가-힣A-Za-z]{2}/.test(l)):[];
-  if(!cand.length){
-    const al=lines.find(l=>AMT.test(l.replace(SKIP,'')))||flat;
-    const strip=x=>x.replace(SKIP,' ').replace(/\[[^\]]*\]/g,' ').replace(/[가-힣A-Za-z]{0,10}(?:카드|체크|뱅크|은행|삼성페이|카카오페이|네이버페이|토스페이|애플페이|페이코|SOL페이)\s*\(?\*?\d{0,4}\)?/g,' ').replace(/[가-힣]{1,2}\*[가-힣]{1,2}(님)?|[가-힣*]{2,4}(님|\(\d{4}\))/g,' ').replace(/[\d,]+\s*원/g,' ').replace(/\d{1,2}[\/.\-]\d{1,2}\s*\d{1,2}:\d{2}/g,' ').replace(/(오전|오후)?\s*\d{1,2}:\d{2}|\d+\s*(분|시간)\s*전|지금|어제/g,' ').replace(/일시불|\d{1,2}\s*개월|승인|취소|결제|완료|사용|출금|입금|자동이체|정기|Web발신|[()|:：·]/g,' ').replace(/\s+/g,' ').trim();
-    const s=strip(al)||strip(flat);if(s)cand=[s];
-  }
+  const strip=x=>x.replace(SKIP,' ').replace(/\[[^\]]*\]/g,' ').replace(/[가-힣A-Za-z]{0,10}(?:카드|체크|뱅크|은행|삼성페이|카카오페이|네이버페이|토스페이|애플페이|페이코|SOL페이)\s*\(?\*?\d{0,4}\)?/g,' ').replace(/[가-힣]{1,2}\*[가-힣]{1,2}(님)?|[가-힣*]{2,4}(님|\(\d{4}\))/g,' ').replace(/[\d,]+\s*원/g,' ').replace(/\d{1,2}[\/.\-]\d{1,2}\s*\d{1,2}:\d{2}/g,' ').replace(/(오전|오후)?\s*\d{1,2}:\d{2}|\d+\s*(분|시간)\s*전|지금|어제/g,' ').replace(/일시불|\d{1,2}\s*개월|승인|취소|결제|완료|사용|출금|입금|자동이체|정기|Web발신|[()|:：·]/g,' ').replace(/\s+/g,' ').trim();
+  const hg=x=>(x.match(/[가-힣]/g)||[]).length;
+  const good=x=>{const t=x.replace(/\s/g,'');return t.length>0&&hg(t)>=2&&(hg(t)+(t.match(/[\d.\-&]/g)||[]).length)/t.length>=0.7&&!junk.test(x)};
+  const ai=lines.findIndex(l=>AMT.test(l.replace(SKIP,'')));
+  let cand=[];
+  if(ai>=0){const rs=strip(lines[ai]);if(hg(rs)>=2)cand.push(rs)}
+  if(lines.length>2&&ai>=0){cand.push(...lines.slice(ai+1).filter(good),...lines.slice(0,ai).reverse().filter(good))}
+  else if(lines.length>2)cand.push(...lines.filter(good));
+  if(!cand.length){const s2=strip(flat);if(s2)cand=[s2]}
   if(cand.length)r.m=cleanM(cand[0]).slice(0,40);
   return r;
 }
-const parseAll=raw=>segments(raw).map(parseOne).filter(r=>r.amt);
+const parseAll=raw=>{const rs=segments(raw).map(parseOne).filter(r=>r.amt);let last='';for(const r of rs){if(r.card&&/국민/.test(r.card))r.card='KB국민카드';if(r.card)last=r.card;else if(last)r.card=last}return rs};
 function guess(m,t,memo){
   const key=m||'',r=S.set.rules[key];
   if(r&&cats(t).some(x=>x.n===r.c))return{c:r.c,s:subsOf(t,r.c).includes(r.s)?r.s:''};
@@ -423,7 +426,9 @@ async function ocrWorker(msg){
   ocrW=await Tesseract.createWorker('kor+eng',1,{logger:m=>{if(m.status&&m.progress!=null)msg((/recogniz/.test(m.status)?'글자 읽는 중':'읽기 준비 중 (처음 한 번만 오래 걸려요)')+' '+Math.round(m.progress*100)+'%')}});
   return ocrW;
 }
-function prep(file){return new Promise((ok,no)=>{const img=new Image();img.onload=()=>{const k=Math.min(2,Math.max(1,1600/img.width)),c=document.createElement('canvas');c.width=img.width*k;c.height=img.height*k;const x=c.getContext('2d');x.filter='grayscale(1) contrast(1.4)';x.drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(img.src);ok(c)};img.onerror=no;img.src=URL.createObjectURL(file)})}
+function prep(file){return new Promise((ok,no)=>{const img=new Image();img.onload=()=>{const k=Math.min(2,Math.max(1,1600/img.width)),c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(img.src);
+  const d=x.getImageData(0,0,c.width,c.height),p=d.data;let sumL=0;for(let i=0;i<p.length;i+=4){const l=.299*p[i]+.587*p[i+1]+.114*p[i+2];p[i]=l;sumL+=l}
+  const dark=sumL/(p.length/4)<128;for(let i=0;i<p.length;i+=4){let l=p[i];if(dark)l=255-l;const v=l>150?255:0;p[i]=p[i+1]=p[i+2]=v}x.putImageData(d,0,0);ok(c)};img.onerror=no;img.src=URL.createObjectURL(file)})}
 const fixOcr=t=>t.split('\n').map(l=>l.replace(/(?<=[가-힣])\s(?=[가-힣](?:\s|$))/g,'').replace(/(\d)\s*[,.]\s*(\d{3})/g,'$1,$2').replace(/(\d)\s+원/g,'$1원').replace(/[|]/g,'').trim()).filter(Boolean).join('\n');
 $('#ocrFile').addEventListener('change',async e=>{
   const files=[...e.target.files];e.target.value='';if(!files.length||ocrBusy)return;
